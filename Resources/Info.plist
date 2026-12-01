@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>app.daisywheel.Daisywheel</string>
+  <key>CFBundleName</key><string>Daisywheel</string>
+  <key>CFBundleDisplayName</key><string>Daisywheel</string>
+  <key>CFBundleExecutable</key><string>Daisywheel</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>ITSAppUsesNonExemptEncryption</key><false/>
+  <key>LSUIElement</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>MIT License</string>
+  <!-- Finder's Quick Action (PlugIns/DaisywheelQuickAction.appex) opens files with the app: "Alternate" so Daisywheel
+       never becomes the default app for anything. Services: right-click › Services / Quick Actions. -->
+  <key>CFBundleDocumentTypes</key><array>
+    <dict><key>CFBundleTypeName</key><string>Any File</string><key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.item</string></array></dict>
+  </array>
+  <key>NSServices</key><array>
+    <dict><key>NSMessage</key><string>openWheel</string><key>NSPortName</key><string>Daisywheel</string>
+      <key>NSMenuItem</key><dict><key>default</key><string>Open in Daisywheel</string></dict>
+      <key>NSRequiredContext</key><dict/><key>NSSendFileTypes</key><array><string>public.item</string></array></dict>
+    <dict><key>NSMessage</key><string>convertJPG</string><key>NSPortName</key><string>Daisywheel</string>
+      <key>NSMenuItem</key><dict><key>default</key><string>Daisywheel: Convert to JPG</string></dict>
+      <key>NSRequiredContext</key><dict/><key>NSSendFileTypes</key><array><string>public.image</string><string>com.adobe.pdf</string></array></dict>
+    <dict><key>NSMessage</key><string>convertPDF</string><key>NSPortName</key><string>Daisywheel</string>
+      <key>NSMenuItem</key><dict><key>default</key><string>Daisywheel: Convert to PDF</string></dict>
+      <key>NSRequiredContext</key><dict/><key>NSSendFileTypes</key><array><string>public.image</string><string>org.openxmlformats.wordprocessingml.document</string><string>com.microsoft.word.doc</string><string>public.rtf</string></array></dict>
+    <dict><key>NSMessage</key><string>compress</string><key>NSPortName</key><string>Daisywheel</string>
+      <key>NSMenuItem</key><dict><key>default</key><string>Daisywheel: Compress</string></dict>
+      <key>NSRequiredContext</key><dict/><key>NSSendFileTypes</key><array><string>public.image</string><string>com.adobe.pdf</string><string>public.movie</string></array></dict>
+    <dict><key>NSMessage</key><string>fitFive</string><key>NSPortName</key><string>Daisywheel</string>
+      <key>NSMenuItem</key><dict><key>default</key><string>Daisywheel: Fit Under 5 MB</string></dict>
+      <key>NSRequiredContext</key><dict/><key>NSSendFileTypes</key><array><string>public.image</string><string>com.adobe.pdf</string></array></dict>
+    <dict><key>NSMessage</key><string>zip</string><key>NSPortName</key><string>Daisywheel</string>
+      <key>NSMenuItem</key><dict><key>default</key><string>Daisywheel: Zip</string></dict>
+      <key>NSRequiredContext</key><dict/><key>NSSendFileTypes</key><array><string>public.item</string></array></dict>
+    <dict><key>NSMessage</key><string>addToShelf</string><key>NSPortName</key><string>Daisywheel</string>
+      <key>NSMenuItem</key><dict><key>default</key><string>Daisywheel: Add to Shelf</string></dict>
+      <key>NSRequiredContext</key><dict/><key>NSSendFileTypes</key><array><string>public.item</string></array></dict>
+  </array>
+</dict></plist>

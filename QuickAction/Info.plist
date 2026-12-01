@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>app.daisywheel.Daisywheel.QuickAction</string>
+  <key>CFBundleName</key><string>DaisywheelQuickAction</string>
+  <key>CFBundleDisplayName</key><string>Daisywheel</string>
+  <key>CFBundleExecutable</key><string>DaisywheelQuickAction</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>NSHumanReadableCopyright</key><string>MIT License</string>
+  <key>NSExtension</key><dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.services</string>
+    <key>NSExtensionPrincipalClass</key><string>ActionRequestHandler</string>
+    <key>NSExtensionAttributes</key><dict>
+      <key>NSExtensionServiceRoleType</key><string>NSExtensionServiceRoleTypeEditor</string>
+      <key>NSExtensionServiceAllowsFinderPreviewItem</key><true/>
+      <key>NSExtensionServiceAllowsTouchBarItem</key><false/>
+      <key>NSExtensionServiceFinderPreviewIconName</key><string>NSActionTemplate</string>
+      <key>NSExtensionActivationRule</key>
+      <string>SUBQUERY(extensionItems, $item, SUBQUERY($item.attachments, $a, ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.item").@count &gt;= 1).@count &gt;= 1</string>
+    </dict>
+  </dict>
+</dict></plist>

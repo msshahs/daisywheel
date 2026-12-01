@@ -1,0 +1,25 @@
+# Allow-list: ignore everything, then re-allow what belongs in the repo.
+/*
+!/.gitignore
+!/.github/
+!/Package.swift
+!/Package.resolved
+!/Sources/
+!/Tests/
+!/QuickAction/
+!/Resources/
+!/scripts/
+!/release/
+/release/*
+!/release/dmg/
+!/docs/
+/docs/*
+!/docs/screenshots/
+!/*.md
+!/LICENSE
+.DS_Store
+*.p12
+*.pem
+*.provisionprofile
+*.mobileprovision
+.env*
