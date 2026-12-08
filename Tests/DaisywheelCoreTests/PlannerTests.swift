@@ -171,11 +171,11 @@ struct PlannerTests {
     #expect(mine.main.prefix(2) == [.smallest, .fit25])
     // PDFs have no 1 MB target: the next one up is used.
     #expect(WheelPlanner.tools(kinds: [.pdf], fit: .fit1).main.contains(.fit5))
-    // Merge needs 2+ files and a PDF; GIFs keep only the metadata tools.
+    // Merge needs 2+ files and a PDF. GIFs get no tools: a GIF holds no camera info or location to remove (1.0.1).
     #expect(WheelPlanner.tools(kinds: [.pdf, .image]).main == [.smaller, .fit5, .merge])
     #expect(WheelPlanner.tools(kinds: [.pdf, .pdf]).main.contains(.merge))
     #expect(!WheelPlanner.tools(kinds: [.image, .image]).main.contains(.merge))
-    #expect(WheelPlanner.tools(kinds: [.gif]).main == [.stripLocation, .stripMetadata])
+    #expect(WheelPlanner.tools(kinds: [.gif]).main.isEmpty)
     #expect(WheelPlanner.tools(kinds: [.image, .video]).main == [.smaller])
     #expect(WheelPlanner.tools(kinds: [.document]).main.isEmpty)
     for t in ToolID.allCases { #expect(t.label.count <= 11, "\(t) label fits a petal") }

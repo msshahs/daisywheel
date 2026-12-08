@@ -160,6 +160,51 @@ struct CompressImageTests {
     #expect(e[.smaller].map { $0 < real } == true)
     #expect(e[.fit5] == nil)
   }
+
+  /// A big smooth photo; the old thumbnail-based guess said 2–3× the real "Smaller" size and didn't scale to a batch.
+  @Test func presetEstimateIsCloseAndScalesToTheBatch() throws {
+    let dir = try tempFolder()
+    let src = dir.appendingPathComponent("sky.jpg")
+    let ctx = try #require(CGContext(data: nil, width: 6000, height: 4000, bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    let g = try #require(CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: [CGColor(red: 1, green: 0.4, blue: 0.1, alpha: 1),
+                                    CGColor(red: 0.1, green: 0.3, blue: 0.9, alpha: 1)] as CFArray, locations: nil))
+    ctx.drawLinearGradient(g, start: .zero, end: CGPoint(x: 6000, y: 4000), options: [])
+    try Fixture.write(try #require(ctx.makeImage()), to: src, type: .jpeg, props: [kCGImageDestinationLossyCompressionQuality: 1.0])
+    let original = Compress.bytes(src)
+    let e = SizeEstimator.compress(src, tools: [.smaller, .smallest])
+    for tool in [ToolID.smaller, .smallest] {
+      let real = Compress.bytes(try #require(try Compress.image(src, tool: tool, into: dir, base: "\(tool)")).url)
+      let est = try #require(e[tool])
+      #expect(est < original)
+      #expect(abs(Double(est - real)) / Double(real) < 0.3, "\(tool): estimate \(est), real \(real)")
+    }
+    // 20 alike photos: the caption is the batch total, below the batch's own size.
+    let batch = try #require(SizeEstimator.batch(e[.smaller]!, first: original, total: original * 20))
+    #expect(batch == e[.smaller]! * 20 && batch < original * 20)
+    #expect(SizeEstimator.batch(1, first: 0, total: 5) == nil)
+  }
+
+  /// Never a "smaller copy" figure when Compress would keep the original (already small).
+  @Test func noEstimateWhenNothingWouldBeSaved() throws {
+    let dir = try tempFolder()
+    let src = dir.appendingPathComponent("small.jpg")
+    try Fixture.write(Fixture.image(2000, 1500), to: src, type: .jpeg, props: [kCGImageDestinationLossyCompressionQuality: 0.3])
+    #expect(SizeEstimator.compress(src, tools: [.smaller])[.smaller] == nil)
+  }
+
+  /// A batch's result pill shows the batch's sizes, not the first file's.
+  @Test func batchSummaryTotalsTheSizes() throws {
+    let dir = try tempFolder()
+    var results: [JobResult] = []
+    for i in 0..<3 {
+      let a = dir.appendingPathComponent("\(i).jpg"), b = dir.appendingPathComponent("\(i) small.jpg")
+      try Data(count: 4_000_000).write(to: a); try Data(count: 3_000_000).write(to: b)
+      results.append(JobResult(sources: [a], outputs: [b], beside: true, changes: [Compress.sizeLine(4_000_000, 3_000_000), "Same picture"]))
+    }
+    #expect(Compress.summary(results) == [Compress.sizeLine(12_000_000, 9_000_000), "Same picture"])
+    #expect(Compress.summary(Array(results.prefix(1))) == results[0].changes) // one file: as before
+  }
 }
 
 struct CompressPDFTests {

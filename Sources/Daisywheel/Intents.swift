@@ -137,7 +137,7 @@ struct ZipFilesIntent: AppIntent {
   static var parameterSummary: some ParameterSummary { Summary("Zip \(\.$files)") }
 
   @MainActor func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
-    let out = try await IntentRun.files(files, together: true) { u, g, _ in try ConvertJob.zip(u, grants: g) }
+    let out = try await IntentRun.files(files, together: true) { u, g, _ in try await Task.detached { try ConvertJob.zip(u, grants: g) }.value } // IntentRun is on the main actor: zip off it
     return .result(value: out[0])
   }
 }

@@ -77,7 +77,7 @@ public enum ToolID: String, CaseIterable, Codable, Sendable {
   public static func all(for kind: MediaKind) -> [ToolID] {
     switch kind {
     case .image: presets + fits + [.removeBackground, .copyText, .resize, .crop, .redact, .turn, .annotate, .background, .stripLocation, .stripMetadata, .merge]
-    case .gif: [.stripLocation, .stripMetadata]
+    // No GIF tools: ImageIO can't copy a GIF losslessly (No Location/No Metadata always failed) and GIF has no EXIF or GPS.
     case .pdf: presets + [.fit5, .fit10, .fit25, .merge, .split, .rotate, .organize, .extract]
     case .video: [.smaller, .share, .trim, .crop, .speed, .mute, .snapshot]
     case .audio: [.trim, .normalize, .channels]

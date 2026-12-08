@@ -43,7 +43,9 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
   [[ -z "$(git status --porcelain)" ]] || warn "git tree not clean"
   git describe --exact-match --tags HEAD 2>/dev/null | grep -x >/dev/null "v$VER" || warn "HEAD is not tagged v$VER"
 else
-  warn "not a git repo yet: building from a snapshot of the working folder"
+  # ALLOW_SNAPSHOT=1: no repo yet (the public repo is made from export-public.sh), so build from the working folder.
+  [[ "${ALLOW_SNAPSHOT:-0}" == 1 ]] && echo "note: not a git repo yet: building from a snapshot of the working folder (ALLOW_SNAPSHOT=1)" \
+    || warn "not a git repo yet: building from a snapshot of the working folder (set ALLOW_SNAPSHOT=1 to release anyway)"
 fi
 echo "$(xcodebuild -version | tr '\n' ' ') · $(swift --version 2>&1 | head -1)"
 
@@ -115,7 +117,6 @@ echo "size: $(du -h "$DMG" | cut -f1)"
 
 if [[ "${MAS:-0}" == 1 ]]; then
   step "App Store package (same binary, Apple Distribution signature, provisioning profiles)"
-  # shortcut: untested until App Store certificates + profiles.
   MID=$(security find-identity -v -p codesigning | sed -nE 's/.*"((Apple Distribution|3rd Party Mac Developer Application): [^"]+)".*/\1/p' | head -n1)
   INST=$(security find-identity -v | sed -nE 's/.*"((3rd Party Mac Developer Installer|Mac Installer Distribution): [^"]+)".*/\1/p' | head -n1)
   P=release/appstore/profiles
@@ -124,8 +125,11 @@ if [[ "${MAS:-0}" == 1 ]]; then
   else
     TEAM=${${MID##*\(}%\)}; MAPP=$OUT/appstore/$NAME.app; mkdir -p "$OUT/appstore"
     (cd "$SRC" && SIGN_ID=- scripts/make-app.sh >/dev/null) && mv "$SRC/build/$NAME.app" "$MAPP"
-    cp $P/Daisywheel.provisionprofile "$MAPP/Contents/embedded.provisionprofile"
-    cp $P/QuickAction.provisionprofile "$MAPP/Contents/PlugIns/DaisywheelQuickAction.appex/Contents/embedded.provisionprofile"
+    cp -X $P/Daisywheel.provisionprofile "$MAPP/Contents/embedded.provisionprofile"
+    cp -X $P/QuickAction.provisionprofile "$MAPP/Contents/PlugIns/DaisywheelQuickAction.appex/Contents/embedded.provisionprofile"
+    # App Store Connect rejects any file carrying com.apple.quarantine (error 91109): a profile downloaded in a browser has
+    # it. Clear every extended attribute in the bundle before signing (the signature must be made after this).
+    xattr -cr "$MAPP"
     ent() { cp "$1" "$2"; /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM.$3" \
       -c "Add :com.apple.developer.team-identifier string $TEAM" "$2" >/dev/null; }
     ent QuickAction/QuickAction.entitlements "$OUT/appstore/qa.entitlements" app.daisywheel.Daisywheel.QuickAction
@@ -133,6 +137,10 @@ if [[ "${MAS:-0}" == 1 ]]; then
     codesign --force --options runtime --entitlements "$OUT/appstore/qa.entitlements" --sign "$MID" "$MAPP/Contents/PlugIns/DaisywheelQuickAction.appex"
     codesign --force --options runtime --entitlements "$OUT/appstore/app.entitlements" --sign "$MID" "$MAPP"
     productbuild --component "$MAPP" /Applications --sign "$INST" "$OUT/appstore/$NAME-$VER.pkg"
+    codesign --verify --deep --strict "$MAPP" || die "App Store app: signature invalid"
+    X="$OUT/appstore/expanded"; rm -rf "$X"; pkgutil --expand-full "$OUT/appstore/$NAME-$VER.pkg" "$X" >/dev/null
+    ! xattr -lr "$X" 2>/dev/null | grep -q com.apple.quarantine || die "com.apple.quarantine in the package payload"
+    rm -rf "$X"; echo "payload: no com.apple.quarantine"
     echo "upload with Transporter: $OUT/appstore/$NAME-$VER.pkg"
   fi
 fi

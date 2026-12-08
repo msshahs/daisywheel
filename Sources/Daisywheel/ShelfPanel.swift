@@ -168,10 +168,11 @@ final class ShelfDropView: NSView {
   override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation {
     guard !ours(s) else { return [] }
     controller?.model.targeted = true
+    s.draggingFormation = .stack // one stack with a count, like the wheel
     return .copy
   }
   override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { ours(s) ? [] : .copy }
-  override func draggingExited(_ s: NSDraggingInfo?) { controller?.model.targeted = false }
+  override func draggingExited(_ s: NSDraggingInfo?) { s?.draggingFormation = .default; controller?.model.targeted = false }
   override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
     controller?.model.targeted = false
     // The drop carries the sandbox access; the shelf turns it into a bookmark that lasts.

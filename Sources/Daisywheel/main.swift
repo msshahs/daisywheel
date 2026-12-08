@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   var toClipboard = false
   private var toShelf = false
   private var busy: (done: Int, total: Int)?
+  private var batches: [UUID: Task<Void, Never>] = [:] // running drops: Stop cancels them all
   private var estimateTask: Task<Void, Never>?
   private var pillHide: DispatchWorkItem?
   var renamePanel: NSPanel?
@@ -56,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     #endif
     #if DEBUG
     if CommandLine.arguments.contains("--shelfCheck") { Task { await shelfCheck() }; return }
+    if CommandLine.arguments.contains("--batchCheck") { Task { await batchCheck() }; return }
     #endif
     NSApp.mainMenu = Self.mainMenu()
     status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -68,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     menu.addItem(statusLine)
     menu.addItem(grantLine)
     menu.addItem(.separator())
+    menu.addItem(withTitle: "Stop Converting", action: #selector(stopAll), keyEquivalent: ".")
     menu.addItem(withTitle: "Undo Last Conversion", action: #selector(undoLast), keyEquivalent: "z")
     menu.addItem(.separator())
     menu.addItem(withTitle: "Show Shelf", action: #selector(toggleShelf), keyEquivalent: "")
@@ -167,6 +170,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     shelf.clear(); shelf.close(); panel.close(animated: false)
     try? fm.removeItem(at: dir)
     print(ok ? "SHELF CHECK PASS" : "SHELF CHECK FAIL")
+    exit(ok ? 0 : 1)
+  }
+
+  /// Debug self-check (`MallocLargeCache=0 swift run Daisywheel --batchCheck`, as the app runs): 20 large photos through
+  /// the real drop path (handle → run → JobGate), then a second batch stopped after its first file. The pill stays
+  /// off screen; the photos are synthetic, in a scratch folder deleted afterwards.
+  private func batchCheck() async {
+    var ok = true
+    func check(_ name: String, _ pass: Bool) { print((pass ? "PASS " : "FAIL ") + name); ok = ok && pass }
+    func peakMB() -> Int64 {
+      var info = task_vm_info_data_t()
+      var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+      _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+      return Int64(info.ledger_phys_footprint_peak) >> 20
+    }
+    let fm = FileManager.default
+    let dir = Practice.folder.appendingPathComponent("BatchCheck-\(UUID().uuidString)", isDirectory: true)
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let w = 6000, h = 4000 // 24 MP with grain: a ~17 MB JPEG that "Under 5 MB" has to work on
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    let px = ctx.data!.assumingMemoryBound(to: UInt8.self)
+    var seed: UInt64 = 42
+    for i in stride(from: 0, to: w * h * 4, by: 4) {
+      seed = seed &* 6364136223846793005 &+ 1442695040888963407
+      let n = Int(seed >> 59), x = (i / 4) % w, y = (i / 4) / w
+      px[i] = UInt8(clamping: x * 255 / w + n * 6 - 45); px[i + 1] = UInt8(clamping: y * 255 / h + n * 6 - 45); px[i + 2] = UInt8(clamping: 120 + n * 6 - 45)
+    }
+    let first = dir.appendingPathComponent("photo 1.jpg")
+    if let d = CGImageDestinationCreateWithURL(first as CFURL, "public.jpeg" as CFString, 1, nil) {
+      CGImageDestinationAddImage(d, ctx.makeImage()!, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary); CGImageDestinationFinalize(d)
+    }
+    let urls = [first] + (2...20).map { i in let u = dir.appendingPathComponent("photo \(i).jpg"); try? fm.copyItem(at: first, to: u); return u }
+    state.caps = Capabilities.probe()
+    grants.load()
+    let before = peakMB()
+    panel.setFrameOrigin(NSPoint(x: -30_000, y: -30_000)) // the pill opens where the panel is: never on screen
+    let start = Date()
+    serviceRun(.tool(.fit5), urls)
+    while !batches.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+    let made = (try? fm.contentsOfDirectory(atPath: dir.path).filter { $0.contains("(compressed)") }.count) ?? 0
+    print(String(format: "20 photos: %.1f s, app peak %lld MB (before %lld MB), budget %lld MB, %d at once", Date().timeIntervalSince(start),
+                 peakMB(), before, JobGate.shared.budget >> 20, JobGate.shared.slots))
+    check("20 photos compressed through the drop path (\(made) saved)", made == 20 && panel.model.pill.title == "Saved 20 files")
+    check("app peak stayed under the memory budget", peakMB() < JobGate.shared.budget >> 20)
+    serviceRun(.tool(.fit2), urls)
+    check("the working pill offers Stop", panel.model.pill.canStop)
+    while (busy?.done ?? 0) < 1 && !batches.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+    stopAll()
+    while !batches.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+    check("Stop ends the batch early: \(panel.model.pill.title)", panel.model.pill.title.hasPrefix("Stopped:") && !panel.model.pill.canStop)
+    let load = await JobGate.shared.load
+    check("nothing left running or waiting", load.running == 0 && load.waiting == 0 && load.used == 0)
+    check("no partial files", (try? fm.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".") }.isEmpty) ?? false)
+    panel.close(animated: false)
+    try? fm.removeItem(at: dir)
+    print(ok ? "BATCH CHECK PASS" : "BATCH CHECK FAIL")
     exit(ok ? 0 : 1)
   }
   #endif
@@ -302,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    item.action == #selector(undoLast) ? (!last.isEmpty || lastUndo != nil) : true
+    item.action == #selector(undoLast) ? (!last.isEmpty || lastUndo != nil) : item.action == #selector(stopAll) ? !batches.isEmpty : true
   }
 
   // MARK: Wheel
@@ -326,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     pillHide?.cancel()
     panel.show(at: NSEvent.mouseLocation, pages: pages, files: max(kinds.count, 1), name: d.urls.first?.lastPathComponent,
                kind: kinds[0], bytes: folders ? nil : bytes, hint: opens < 5, scan: d.urls.count == 1 ? scan : nil)
-    if !folders { startEstimates(d, pages) }
+    if !folders { startEstimates(d, pages, total: bytes) }
   }
 
   /// Click / keyboard wheel for files we already have (Services, Finder Quick Action, Shelf, copied files).
@@ -378,19 +438,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
   }
 
-  /// Live size estimate for the first image. Only readable in a granted folder or Downloads;
-  /// skipped on Low Power. Cancelled when the wheel closes.
-  private func startEstimates(_ d: DragMonitor.Dragged, _ pages: [WheelPage]) {
+  /// Live size estimate for the first image, scaled by bytes to the whole batch (`total`). Only readable in a granted
+  /// folder or Downloads; skipped on Low Power. Cancelled when the wheel closes. A batch of mixed types (or with
+  /// files we can't size) gets no estimate: the first file says nothing about the rest.
+  private func startEstimates(_ d: DragMonitor.Dragged, _ pages: [WheelPage], total: Int64?) {
     estimateTask?.cancel()
     guard let url = d.urls.first, MediaKind(url: url) == .image || MediaKind(url: url) == .gif, readable(url),
+          let total, d.urls.count == d.kinds.count, Set(d.urls.map { $0.pathExtension.lowercased() }).count == 1,
           !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
     let items = pages.flatMap { $0.items + $0.overflow }
     let outputs: [OutputID] = pages.first?.kind == .convert ? items.compactMap { if case .convert(let o) = $0, o.imageType != nil { o } else { nil } } : []
     let tools = items.compactMap { if case .tool(let t) = $0, ToolID.presets.contains(t) { t } else { nil } }
     let quality = prefs.quality, anyFormat = prefs.compressAnyFormat
     estimateTask = Task.detached(priority: .utility) { [weak self] in
-      let est = SizeEstimator.estimate(url, outputs: outputs, quality: quality)
+      let first = Compress.bytes(url)
+      let est = SizeEstimator.estimate(url, outputs: outputs, quality: quality).compactMapValues { SizeEstimator.batch($0, first: first, total: total) }
       let tool = Task.isCancelled ? [:] : SizeEstimator.compress(url, tools: tools, anyFormat: anyFormat)
+        .compactMapValues { SizeEstimator.batch($0, first: first, total: total) }
       guard !Task.isCancelled, !(est.isEmpty && tool.isEmpty) else { return }
       await MainActor.run { self?.panel.model.estimates = est; self?.panel.model.toolEstimates = tool }
     }
@@ -486,7 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   /// Batch with per-file progress; one failure never stops the rest.
   func run(names: [String], hasVideo: Bool, promised: Bool, verb: String = "Converting", jobs: [Job]) {
     let n = jobs.count
-    panel.showPill(Pill(phase: .working(nil), title: n == 1 ? "\(verb) \(names[0])…" : "\(verb) \(n) files…"))
+    panel.showPill(Pill(phase: .working(nil), title: n == 1 ? "\(verb) \(names[0])…" : "\(verb) \(n) files…", canStop: true))
     busy = (0, n)
     let limit = Batch.limit(hasVideo: hasVideo, cores: ProcessInfo.processInfo.activeProcessorCount,
                             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
@@ -497,11 +561,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       LiveProgress.update(done: done, total: n, fraction: overall)
       self.panel.updatePill(Pill(phase: .working(overall),
                                  title: n == 1 ? "\(verb) \(names[0])…" : "\(verb) \(min(done + 1, n)) of \(n)…",
-                                 lines: n == 1 ? [] : [names[min(done, n - 1)]]))
+                                 lines: n == 1 ? [] : [names[min(done, n - 1)]], canStop: true))
     }
     LiveProgress.begin(title: n == 1 ? names[0] : "\(n) files", total: n)
-    Task {
+    let id = UUID()
+    batches[id] = Task {
       let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Converting files")
+      // Off the main actor; every job also waits for room in JobGate (one memory budget for the whole app).
       let results = await Batch.run(count: n, limit: limit, job: { i, p in try await jobs[i](p) }, events: { e in
         Task { @MainActor in
           meter.handle(e)
@@ -509,8 +575,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       })
       ProcessInfo.processInfo.endActivity(activity) // App Nap and idle again as soon as the job ends
       meter.closed = true // a late progress hop must never repaint the finished pill as "working"
+      self.batches[id] = nil
       self.finish(results, names: names, promised: promised)
     }
+  }
+
+  /// Stop (pill or menu bar): files not started yet are skipped, a running "fit under" search ends at its next attempt.
+  @objc func stopAll() { batches.values.forEach { $0.cancel() } }
+
+  /// Quitting mid-batch: stop the batch and let the running jobs unwind (up to 3 s) so they remove their staging
+  /// folders. Without this a quit while saving to another disk left "(A Document Being Saved By Daisywheel)" at its root.
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard !batches.isEmpty else { return .terminateNow }
+    stopAll()
+    Task {
+      let start = Date()
+      while !batches.isEmpty, Date().timeIntervalSince(start) < 3 { try? await Task.sleep(for: .milliseconds(50)) }
+      NSApp.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
   }
 
   private func finish(_ results: [Result<JobResult, Error>], names: [String], promised: Bool) {
@@ -522,7 +605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       toClipboard = false
       let files = ok.flatMap(\.outputs)
       if !files.isEmpty { ClipboardService.put(files) }
-      let failures = results.compactMap { if case .failure(let e) = $0 { e.localizedDescription } else { nil } }
+      let failures = results.compactMap { if case .failure(let e) = $0, !(e is CancellationError) { e.localizedDescription } else { nil } }
       last = []
       present(files.isEmpty ? Pill(phase: .failed, title: "Nothing was copied", lines: failures.isEmpty ? ok.flatMap(\.changes) : failures)
               : Pill(phase: failures.isEmpty ? .done : .partial, title: files.count == 1 ? "Copied \(files[0].lastPathComponent)" : "Copied \(files.count) files",
@@ -532,8 +615,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
     if toShelf { shelf.add(ok.flatMap(\.outputs)); toShelf = false }
     var failures: [String] = []
+    let stopped = results.filter { if case .failure(let e) = $0 { e is CancellationError } else { false } }.count
     for (name, r) in zip(names, results) {
-      if case .failure(let e) = r {
+      if case .failure(let e) = r, !(e is CancellationError) {
         log.error("failed \(name, privacy: .private): \(String(describing: e), privacy: .public)")
         failures.append(results.count == 1 ? e.localizedDescription : "\(name): \(e.localizedDescription)")
       }
@@ -547,13 +631,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     var pill = Pill()
     let outputs = ok.flatMap(\.outputs)
     let away = ok.contains { !$0.beside && !$0.outputs.isEmpty }
-    if failures.isEmpty {
+    if stopped > 0 {
+      pill.phase = .partial
+      pill.title = "Stopped: \(ok.count) of \(results.count) done"
+      pill.lines = ["The rest were left as they were"] + failures
+    } else if failures.isEmpty {
       pill.phase = .done
       // Compress that couldn't save anything keeps the original and says so; it isn't a failure.
       pill.title = outputs.isEmpty ? "Already small: nothing to save"
         : outputs.count == 1 ? "Saved \(outputs[0].lastPathComponent)" : "Saved \(outputs.count) files"
-      var seen = Set<String>()
-      pill.lines = ok.flatMap(\.changes).filter { seen.insert($0).inserted }
+      pill.lines = Compress.summary(ok)
       if away { pill.lines.insert(promised ? "Saved to Downloads" : "Saved to Downloads · this folder isn't allowed yet", at: 0) }
       // A gentle tip only where it fits (the pill shows three lines) and never during the tour's practice.
       if pill.lines.count < 3, !ok.contains(where: { $0.sources.contains(where: Practice.isSample) }), let tip = Tips.take() { pill.lines.append(tip) }
@@ -841,7 +928,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
   func flashDone() {
     status?.button?.image = MenuGlyph.image(done: true) // no status item in --shelfCheck
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.status.button?.image = MenuGlyph.image() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.status?.button?.image = MenuGlyph.image() }
   }
 }
 

@@ -7,9 +7,11 @@
   <key>CFBundleExecutable</key><string>Daisywheel</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.0.1</string>
+  <key>CFBundleVersion</key><string>7</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <!-- Freed photo-sized buffers go back to macOS at once instead of staying in the allocator's cache (~1 GB after a big HEIC batch). -->
+  <key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>
   <key>ITSAppUsesNonExemptEncryption</key><false/>
   <key>LSUIElement</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>

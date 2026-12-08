@@ -109,7 +109,8 @@ extension Snapshot {
       }
 
       let pills: [(String, Pill)] = [
-        ("pill-1-working", Pill(phase: .working(0.42), title: "Converting 2 of 5…", lines: ["beach.heic"])),
+        ("pill-1-working", Pill(phase: .working(0.42), title: "Compressing 2 of 20…", lines: ["beach.heic"], canStop: true)),
+        ("pill-18-stopped", Pill(phase: .partial, title: "Stopped: 6 of 20 done", lines: ["The rest were left as they were"], canUndo: true, canShow: true)),
         ("pill-2-done", Pill(phase: .done, title: "Saved photo.jpg", lines: ["Location and colour profile kept"], canUndo: true, canShow: true)),
         ("pill-3-downloads", Pill(phase: .done, title: "Saved photo.png", lines: ["Saved to Downloads · this folder isn't allowed yet"],
                                   canUndo: true, canShow: true, allowHere: true)),

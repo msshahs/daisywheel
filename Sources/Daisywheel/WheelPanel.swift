@@ -26,6 +26,7 @@ struct Pill: Equatable {
   var canShow = false
   var allowHere = false // "Saved to Downloads · Allow saving here…"
   var canShare = false  // one new file: "Share…"
+  var canStop = false   // a batch is running: "Stop"
 }
 
 @MainActor @Observable final class WheelModel {
@@ -46,6 +47,7 @@ struct Pill: Equatable {
   var toolEstimates: [ToolID: Int64] = [:] // Compress presets ("≈ 1.2 MB")
   var showHint = false
   var pill = Pill()
+  @ObservationIgnored var stopGone = Date.distantPast // when Stop left the pill (a late click must not hit what replaced it)
   @ObservationIgnored var shareAnchor = CGRect.zero // the pill's Share… button, in the panel's (flipped) SwiftUI space
   /// Click / keyboard mode (Services, Finder Quick Action, Shelf): the files are known, petals are clicked or
   /// picked with arrows, 1–8 and Return. Drag mode (false): only a drop picks.
@@ -285,6 +287,7 @@ final class WheelPanel: NSPanel {
 
   func updatePill(_ pill: Pill) {
     guard model.mode == .pill, model.pill != pill else { return }
+    if model.pill.canStop, !pill.canStop { model.stopGone = Date() }
     withAnimation(Motion.resolve(Motion.content)) { model.pill = pill }
   }
 
@@ -370,6 +373,8 @@ final class DropView: NSView {
   }
 
   private func update(_ sender: NSDraggingInfo) -> NSDragOperation {
+    // Many files: one stack with a count badge instead of every file's name label covering the petals.
+    if sender.draggingFormation != .stack { sender.draggingFormation = .stack }
     let i = panel?.petal(at: convert(sender.draggingLocation, from: nil))
     panel?.highlight(i)
     guard let i, let item = panel?.model.item(i), item != .more, item != .back else { return [] }
@@ -378,7 +383,7 @@ final class DropView: NSView {
 
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { update(sender) }
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { update(sender) }
-  override func draggingExited(_ sender: NSDraggingInfo?) { panel?.highlight(nil) }
+  override func draggingExited(_ sender: NSDraggingInfo?) { sender?.draggingFormation = .default; panel?.highlight(nil) }
 
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     // Only a real drop carries the sandbox extension; AppKit starts access for these URLs.

@@ -354,6 +354,9 @@ struct PillView: View {
   var badgeProgress: Double?
   var pill: Pill { model.pill }
 
+  /// Result buttons ignore clicks for 0.4 s after Stop leaves: a late click on Stop opened Share….
+  func settled(_ action: () -> Void) { if Date().timeIntervalSince(model.stopGone) > 0.4 { action() } }
+
   var body: some View {
     let tint: Color? = switch pill.phase { case .partial: Brand.amber; case .failed: Brand.berry; default: nil }
     let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -365,23 +368,27 @@ struct PillView: View {
         ForEach(Array(pill.lines.prefix(3).enumerated()), id: \.offset) { _, line in
           Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
-        if pill.allowHere || pill.canShow || pill.canUndo || pill.canShare {
+        if pill.allowHere || pill.canShow || pill.canUndo || pill.canShare || pill.canStop {
           HStack(spacing: 6) {
+            if pill.canStop {
+              Button { app?.stopAll() } label: { Label("Stop", systemImage: "stop.fill") }
+                .buttonStyle(BrandButtonStyle(small: true)).accessibilityLabel("Stop: skip the files not done yet")
+            }
             if pill.allowHere {
-              Button { app?.allowHere() } label: { Label("Allow Saving Here…", systemImage: "folder.badge.plus") }
+              Button { settled { app?.allowHere() } } label: { Label("Allow Saving Here…", systemImage: "folder.badge.plus") }
                 .buttonStyle(BrandButtonStyle(prominent: true, small: true))
             }
             if pill.canShare {
-              Button { app?.shareLast() } label: { Label("Share…", systemImage: "square.and.arrow.up") }
+              Button { settled { app?.shareLast() } } label: { Label("Share…", systemImage: "square.and.arrow.up") }
                 .buttonStyle(BrandButtonStyle(small: true)).accessibilityLabel("Share the new file")
                 .background(GeometryReader { g in Color.clear.onAppear { model.shareAnchor = g.frame(in: .global) } })
             }
             if pill.canShow {
-              Button { app?.showLast() } label: { Label("Show", systemImage: "magnifyingglass") }
+              Button { settled { app?.showLast() } } label: { Label("Show", systemImage: "magnifyingglass") }
                 .buttonStyle(BrandButtonStyle(small: true)).accessibilityLabel("Show in Finder")
             }
             if pill.canUndo {
-              Button { app?.undoLast() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+              Button { settled { app?.undoLast() } } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
                 .buttonStyle(BrandButtonStyle(small: true)).accessibilityLabel("Undo: move the new files to the Trash")
             }
           }

@@ -100,8 +100,10 @@ public enum ImageEngine {
   @discardableResult
   public static func strip(_ tool: ToolID, _ source: URL, at target: URL) throws -> [String] {
     let s = try open(source)
-    guard let type = CGImageSourceGetType(s.src),
-          let dst = CGImageDestinationCreateWithURL(target as CFURL, type, 1, nil) else { throw ConvertError.encodeFailed }
+    guard let type = CGImageSourceGetType(s.src) else { throw ConvertError.encodeFailed }
+    // GIF has no EXIF or GPS, and ImageIO can't copy one losslessly: say so instead of "couldn't write this format".
+    if UTType(type as String) == .gif { throw ConvertError.limit("A GIF holds no location or camera info: there is nothing to remove.") }
+    guard let dst = CGImageDestinationCreateWithURL(target as CFURL, type, 1, nil) else { throw ConvertError.encodeFailed }
     // ImageIO rules (checked on 26.6): ExcludeGPS alone drops *all* metadata, and Orientation can't be combined
     // with ExcludeGPS or Metadata. So pass the metadata we want explicitly, with merge off.
     var options: [CFString: Any] = [kCGImageMetadataShouldExcludeGPS: true, kCGImageDestinationMergeMetadata: false]
@@ -119,18 +121,35 @@ public enum ImageEngine {
     if !CGImageDestinationCopyImageSource(dst, s.src, options as CFDictionary, &error) {
       throw ConvertError.encodeFailed
     }
-    guard let out = CGImageSourceCreateWithURL(target as CFURL, nil) else { throw ConvertError.checkFailed(["The result can't be read back."]) }
-    let after = Facts.image(out)
-    let (w, h) = s.orientedSize
-    var expected = Facts(); expected.width = w; expected.height = h
-    var problems = OutputCheck.problems(expected: expected, actual: after)
-    if after.hasGPS == true { problems.append("Location is still in the file.") }
-    let outProps = CGImageSourceCopyPropertiesAtIndex(out, 0, nil) as? [CFString: Any] ?? [:]
-    if (outProps[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1 != s.orientation { problems.append("Orientation changed.") }
-    if tool == .stripMetadata, Facts.hasPersonalEXIF(outProps) { problems.append("Camera info is still in the file.") }
+    func check() throws -> (Facts, [String]) {
+      guard let out = CGImageSourceCreateWithURL(target as CFURL, nil) else { throw ConvertError.checkFailed(["The result can't be read back."]) }
+      let after = Facts.image(out)
+      let (w, h) = s.orientedSize
+      var expected = Facts(); expected.width = w; expected.height = h
+      var problems = OutputCheck.problems(expected: expected, actual: after)
+      if after.hasGPS == true { problems.append("Location is still in the file.") }
+      let outProps = CGImageSourceCopyPropertiesAtIndex(out, 0, nil) as? [CFString: Any] ?? [:]
+      if (outProps[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1 != s.orientation { problems.append("Orientation changed.") }
+      if tool == .stripMetadata, Facts.hasPersonalEXIF(outProps) { problems.append("Camera info is still in the file.") }
+      return (after, problems)
+    }
+    var (after, problems) = try check()
+    var lines: [String] = []
+    // A lossless HEIC copy keeps the capture date whatever the options (ImageIO, macOS 26): save the picture again at
+    // high quality with no metadata at all, orientation and HDR gain map kept.
+    if tool == .stripMetadata, problems == ["Camera info is still in the file."], [UTType.heic.identifier, UTType.heif.identifier].contains(type as String) {
+      try? FileManager.default.removeItem(at: target)
+      guard let again = CGImageDestinationCreateWithURL(target as CFURL, type, 1, nil) else { throw ConvertError.encodeFailed }
+      let none: [CFString: Any] = [kCGImagePropertyExifDictionary: kCFNull!, kCGImagePropertyTIFFDictionary: kCFNull!, kCGImagePropertyGPSDictionary: kCFNull!,
+                                   kCGImagePropertyIPTCDictionary: kCFNull!, kCGImagePropertyOrientation: s.orientation, kCGImageDestinationLossyCompressionQuality: 0.95]
+      CGImageDestinationAddImageFromSource(again, s.src, 0, none as CFDictionary)
+      copyGainMap(from: s.src, to: again)
+      guard CGImageDestinationFinalize(again) else { throw ConvertError.encodeFailed }
+      (after, problems) = try check()
+      lines.append("Saved again at high quality (HEIC can't drop the date otherwise)")
+    }
     guard problems.isEmpty else { throw ConvertError.checkFailed(problems) }
     let before = Facts.image(s.src)
-    var lines: [String] = []
     if before.hasGPS == true { lines.append("Location removed") } else if tool == .stripLocation { lines.append("There was no location to remove") }
     if tool == .stripMetadata { lines.append("Camera, date and other photo info removed") }
     return lines

@@ -24,6 +24,22 @@ public enum Compress {
     return "\(mb(before)) → \(mb(after)) (−\(pct) %)"
   }
 
+  /// A batch's "what changed" lines: each file's "4.7 MB → 4.4 MB (−7 %)" folds into one total for the batch,
+  /// then the other lines, once each. One file reads as before.
+  public static func summary(_ results: [JobResult]) -> [String] {
+    var before: Int64 = 0, after: Int64 = 0, sized = false, rest: [String] = []
+    for r in results {
+      var lines = r.changes
+      if r.sources.count == 1, r.outputs.count == 1 {
+        let b = bytes(r.sources[0]), a = bytes(r.outputs[0])
+        if let i = lines.firstIndex(of: sizeLine(b, a)) { lines.remove(at: i); before += b; after += a; sized = true }
+      }
+      rest += lines
+    }
+    var seen = Set<String>()
+    return (sized ? [sizeLine(before, after)] : []) + rest.filter { seen.insert($0).inserted }
+  }
+
   public static func alreadySmall(_ name: String, _ size: Int64, under target: Int64? = nil) -> String {
     target.map { "\(name) is already under \(mb($0)) (\(mb(size))): kept the original" }
       ?? "\(name) is already small (\(mb(size))): kept the original"
@@ -80,6 +96,7 @@ public enum Compress {
     var picture: (edge: Int, image: CGImage)?
     func image(_ edge: Int) throws -> CGImage {
       if let p = picture, p.edge == edge { return p.image }
+      picture = nil // never hold two sizes of the picture at once
       var img: CGImage
       if edge >= long { img = try ImageEngine.decoded(s) } else {
         // Pixels stay as stored and the orientation tag travels, so the picture shows the same way up.
@@ -93,6 +110,10 @@ public enum Compress {
       return img
     }
     func encode(_ edge: Int, _ q: Double) throws -> Data {
+      try Task.checkCancellation() // Stop on the pill ends a long "fit under" search between attempts
+      return try autoreleasepool { try encodeOnce(edge, q) } // each attempt's encoder buffers go before the next
+    }
+    func encodeOnce(_ edge: Int, _ q: Double) throws -> Data {
       let img = try image(edge)
       let data = NSMutableData()
       guard let dst = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { throw ConvertError.encodeFailed }

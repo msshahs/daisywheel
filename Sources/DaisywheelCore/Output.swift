@@ -1,9 +1,18 @@
 import Foundation
 
-public enum OutputError: Error, Equatable {
+public enum OutputError: Error, Equatable, LocalizedError {
   case notARegularFile
   case notWritable(String)
   case tooManyNames
+
+  // 1.0.1: without these the pill showed "The operation couldn't be completed. (OutputError error 0.)".
+  public var errorDescription: String? {
+    switch self {
+    case .notARegularFile: "This isn't a file Daisywheel can read (a link, a package or a folder)."
+    case .notWritable(let why): "Couldn't save the copy here (\(why))."
+    case .tooManyNames: "There are already 999 copies with this name here. Rename or move some first."
+    }
+  }
 }
 
 /// Safe output: stage on the destination volume, publish without ever overwriting, keep the source's attributes.
@@ -18,7 +27,9 @@ public enum Output {
 
   /// Beside the source when a grant covers its folder, otherwise the fallback (Downloads).
   public static func destination(forSourceFolder folder: URL, grants: [URL], fallback: URL) -> (folder: URL, beside: Bool) {
-    FolderGrants.covering(folder, in: grants) != nil ? (folder, true) : (fallback, false)
+    // A folder we may use but can't write (read-only, locked volume) falls back like one we may not use.
+    let readOnly = FileManager.default.fileExists(atPath: folder.path) && !FileManager.default.isWritableFile(atPath: folder.path)
+    return FolderGrants.covering(folder, in: grants) != nil && !readOnly ? (folder, true) : (fallback, false)
   }
 
   /// "photo.jpg", "photo 2.jpg", … with the whole name kept within 255 UTF-8 bytes. Empty `ext` = a folder.
